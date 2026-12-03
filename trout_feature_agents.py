@@ -301,6 +301,8 @@ def main():
     run.add_argument("--labels", type=Path, required=True, help="Original table for bundle provenance/audit only")
     run.add_argument("--quality-run", type=Path, required=True)
     run.add_argument("--age-run", type=Path, required=True)
+    run.add_argument("--backend", choices=["feature_qwen", "vit"], default="feature_qwen",
+                     help="Use existing feature-Qwen bundles or the Qwen-free DINO ViT classifiers")
     run.add_argument("--split", choices=["train", "validation", "test"], default="validation")
     run.add_argument("--input-csv", type=Path, help="New images: scale_id, fish_key, path; no GT needed")
     run.add_argument("--frozen-policy", type=Path, help="Required for test, saved from validation")
@@ -342,13 +344,19 @@ def main():
         raise FileNotFoundError("Missing inference images")
     configs, hashes = {}, {}
     runs = {"quality": args.quality_run, "age": args.age_run}
+    inspector = inspect_bundle
+    if args.backend == "vit":
+        from trout_vit import inspect_vit_bundle
+        inspector = inspect_vit_bundle
     for task, folder in runs.items():
-        configs[task], hashes[task] = inspect_bundle(folder, task, table, sha(args.labels))
+        configs[task], hashes[task] = inspector(folder, task, table, sha(args.labels))
     policy = {"protocol": PROTOCOL, "quality_margin": args.quality_margin, "age_margin": args.age_margin,
               "max_calls": args.max_calls, "contrast": args.contrast, "highres_size": args.highres_size,
               "labels_sha256": sha(args.labels), "bundle_hashes": hashes,
               "workflow_code_sha256": sha(Path(__file__)),
-              "scoring": "mean_response_token_log_likelihood_gap_uncalibrated",
+              "backend": args.backend,
+              "backend_code_sha256": sha(Path(__file__).with_name("trout_vit.py")) if args.backend == "vit" else None,
+              "scoring": "classifier_log_softmax_gap_uncalibrated" if args.backend == "vit" else "mean_response_token_log_likelihood_gap_uncalibrated",
               "decision_rule": "two_consecutive_reliable_views_without_strong_view_disagreement"}
     if args.split == "test" and not args.input_csv and not args.frozen_policy:
         raise ValueError("Test requires --frozen-policy from a completed validation run")
@@ -356,9 +364,13 @@ def main():
         raise ValueError("Frozen policy or model hashes differ")
     print(f"images={len(rows)} max_inspections={args.max_calls}; no GT decisions or online updates", flush=True)
     if args.dry_run:
-        print("Dry run passed; no Qwen loaded, predictions generated, or output written")
+        print("Dry run passed; no prediction model loaded, predictions generated, or output written")
         return
-    tools = FeatureTools(runs, configs)
+    if args.backend == "vit":
+        from trout_vit import VitTools
+        tools = VitTools(runs, configs)
+    else:
+        tools = FeatureTools(runs, configs)
     args.out.mkdir(parents=True)
     (args.out / "policy.json").write_text(json.dumps(policy, indent=2))
     (args.out / "run_config.json").write_text(json.dumps({"split": args.split if not args.input_csv else "new_images",

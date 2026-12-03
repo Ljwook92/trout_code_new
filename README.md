@@ -2,6 +2,14 @@
 
 Initial EDA and table-building code for the corrected trout dataset.
 
+## ViT Classifiers Without Qwen
+
+`trout_vit.py` trains and evaluates frozen DINO ViT-S/16 features with small
+expert-GT classification heads. `trout_feature_agents.py run --backend vit`
+connects them to the existing quality/age/review/expert-feedback flow. Predicted
+bad skips age inference but is still evaluated against GT-bad. See
+[VIT_HPC.md](VIT_HPC.md) for commands. Existing feature-Qwen models are preserved.
+
 ## Terminal-Based Visual Agents
 
 `trout_agents.py` runs a local GPU VLM with expert slides 8..13, a readable/bad
