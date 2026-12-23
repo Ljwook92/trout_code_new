@@ -213,7 +213,7 @@ class Fusion(nn.Module):
         return self.head(torch.cat([self.visual(x[:, :-41]), self.spacing(x[:, -41:])], 1))
 
 
-def fit(x, df, task, epochs, device, out):
+def fit(x, df, task, epochs, device, out, head_factory=Fusion):
     quality = task == "quality"
     n = 2 if quality else 5
     y = torch.tensor((df.target == 5).astype(int).values if quality else df.target.values)
@@ -223,7 +223,7 @@ def fit(x, df, task, epochs, device, out):
     mean = x[train].mean(0)
     std = x[train].std(0).clamp_min(1e-5)
     z = ((x - mean) / std).clamp(-6, 6).to(device)
-    net = Fusion(x.shape[1], n).to(device)
+    net = head_factory(x.shape[1], n).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=0.0005, weight_decay=0.01)
     weight = torch.bincount(y[train]).float().rsqrt().to(device)
     criterion = nn.CrossEntropyLoss(weight=weight)
@@ -257,9 +257,9 @@ def fit(x, df, task, epochs, device, out):
     )
 
 
-def load_head(out, task):
+def load_head(out, task, head_factory=Fusion):
     data = torch.load(out / f"{task}.pt", map_location="cpu", weights_only=True)
-    net = Fusion(len(data["mean"]), 2 if task == "quality" else 5)
+    net = head_factory(len(data["mean"]), 2 if task == "quality" else 5)
     net.load_state_dict(data["state"])
     net.eval()
 
@@ -281,6 +281,10 @@ def gated(x, quality, age):
 
 def evaluate(x, df, out, split):
     pred = gated(x, load_head(out, "quality"), load_head(out, "age"))
+    report_predictions(df, pred, out, split)
+
+
+def report_predictions(df, pred, out, split):
     gt = df.target.to_numpy()
     rows = df[["image_id", "fish_key", "river", "class", "target"]].copy()
     rows["quality_pred"] = np.where(pred == 5, "bad", "readable")
